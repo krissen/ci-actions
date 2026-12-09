@@ -130,10 +130,14 @@ runs:
         # them in file order, which breaks on a Pre-Depends of an upgraded
         # system library (mount and util-linux on libblkid1, seen 2026-12-09).
         # --no-download: a dependency missing from the set fails at once
-        # instead of reaching for a mirror.
+        # instead of reaching for a mirror. A file whose version is also in
+        # the package lists is fetched as that archive entry, so apt must
+        # look for archives in the cache directory, not /var/cache/apt.
         if compgen -G "$DEBS/*.deb" >/dev/null; then
-          sudo apt-get -o DPkg::Lock::Timeout=60 install -y -q --no-download --no-install-recommends "$DEBS"/*.deb >/dev/null \
+          sudo apt-get -o DPkg::Lock::Timeout=60 -o "Dir::Cache::archives=$DEBS" \
+            install -y -q --no-download --no-install-recommends "$DEBS"/*.deb >/dev/null \
             || fail "install of the cached packages failed"
+          sudo rm -rf "$DEBS/partial" "$DEBS/lock"   # root-owned; keep them out of the cache
         fi
         for p in "${pkgs[@]}"; do
           dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" \
