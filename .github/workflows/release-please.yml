@@ -15,4 +15,4 @@ jobs:
     # A hanging API call must not be billed as six hours.
     timeout-minutes: 5
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@v5
