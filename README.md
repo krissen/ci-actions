@@ -49,4 +49,19 @@ The repository is versioned as a whole, with tags `vX.Y.Z` made by release-pleas
 
 A repository that uses these actions gets a `.github/dependabot.yml` with `package-ecosystem: "github-actions"`, so that the SHA pin is bumped by a pull request when a new tag appears.
 
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    # target-branch: "development"  # only if PRs do not go to the default branch
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+```
+
+The `commit-message` block makes the PR title `ci(deps): bump …`, which is the commit subject after a squash merge, so the history stays Conventional Commits for release-please. Dependabot reads the file from the default branch only.
+
 Prior art (2026-12-09): Dependabot opens no update for a bare SHA pin when the action repository has no version tags. In dependabot-core, `github_actions/lib/dependabot/github_actions/update_checker.rb`, `latest_commit_sha` returns nil when `finder.latest_version_tag` is nil. A tag counts as a version when it matches `\A(?:.*/)?v?[0-9]` (`version.rb`), so `v0.1.0` and `apt-cached/v0.1.0` work, `apt-cached-v1` does not. GitHub's page "Keeping your actions up to date with Dependabot" does not cover SHA pins.
