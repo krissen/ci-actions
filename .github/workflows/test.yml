@@ -70,7 +70,7 @@ jobs:
       - run: test "${{ steps.soft.outputs.installed }}" = "false"
 
   # A set that pulls in upgrades of system libraries with Pre-Depends
-  # (mount and util-linux on libblkid1 via libgpgme-dev, 2026-12-09). dpkg -i
+  # (mount and util-linux on libblkid1 via libblkid-dev, 2026-12-09). dpkg -i
   # in file order failed on it; apt orders it. Whether the runner image lags
   # the archive, and so needs the upgrade, varies over time.
   pre-depends:
@@ -81,11 +81,11 @@ jobs:
       - id: first
         uses: ./apt-cached
         with:
-          packages: libgpgme-dev libgnutls28-dev libgpg-error-dev
+          packages: libblkid-dev libmount-dev uuid-dev
       - id: second
         uses: ./apt-cached
         with:
-          packages: libgpgme-dev libgnutls28-dev libgpg-error-dev
+          packages: libblkid-dev libmount-dev uuid-dev
       - run: |
           test "${{ steps.first.outputs.installed }}" = "true"
           test "${{ steps.second.outputs.installed }}" = "true"
