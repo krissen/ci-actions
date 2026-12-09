@@ -37,5 +37,16 @@ the apt mirrors on every run. The mirrors fail and hang: an uncached
 
 Outputs: `cache-hit`, `installed`.
 
-Pin the action to a commit SHA. Put `timeout-minutes` on the step that
-uses it as a hard ceiling.
+Pin the action to the full commit SHA of a release tag, with the tag as a comment, and put `timeout-minutes` on the step that uses it as a hard ceiling:
+
+```yaml
+- uses: krissen/ci-actions/apt-cached@539cbdf8646f84dd10e5900685794834151cb8f0 # v0.1.0
+```
+
+## Versions and Dependabot
+
+The repository is versioned as a whole, with tags `vX.Y.Z` made by release-please (`.github/workflows/release-please.yml`, weekly and on demand). A release PR only bumps the version when it is merged. `bump-minor-pre-major` keeps the version below 1.0: a breaking change (`!` or `BREAKING CHANGE`) bumps the minor, and 1.0 only comes with an explicit `Release-As: 1.0.0` footer.
+
+A repository that uses these actions gets a `.github/dependabot.yml` with `package-ecosystem: "github-actions"`, so that the SHA pin is bumped by a pull request when a new tag appears.
+
+Prior art (2026-12-09): Dependabot opens no update for a bare SHA pin when the action repository has no version tags. In dependabot-core, `github_actions/lib/dependabot/github_actions/update_checker.rb`, `latest_commit_sha` returns nil when `finder.latest_version_tag` is nil. A tag counts as a version when it matches `\A(?:.*/)?v?[0-9]` (`version.rb`), so `v0.1.0` and `apt-cached/v0.1.0` work, `apt-cached-v1` does not. GitHub's page "Keeping your actions up to date with Dependabot" does not cover SHA pins.
