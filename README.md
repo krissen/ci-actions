@@ -10,7 +10,7 @@ the apt mirrors on every run. The mirrors fail and hang: an uncached
 
 - The cache key is the runner image (`ImageOS`, `ImageVersion`), the
   architecture and the sorted package list. A new runner image is a miss.
-- On a hit the packages are installed with `dpkg -i`, without the network.
+- On a hit the cached `.deb` files are installed with `apt-get install --no-download`, in dependency order and without the network.
 - On a miss the download runs against the runner's existing package lists
   first. `apt-get update` runs only if that download fails fast; a timeout
   means the mirror hangs, and an update would hang too. Each apt call has its

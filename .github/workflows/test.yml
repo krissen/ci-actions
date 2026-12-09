@@ -17,7 +17,7 @@ jobs:
       - uses: raven-actions/actionlint@v2
 
   # Two runs in a row: the first one may miss and fill the cache, the
-  # second one must hit it and install with dpkg alone.
+  # second one must hit it and install from the cached files alone.
   apt-cached:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -68,3 +68,25 @@ jobs:
           packages: no-such-package-apt-cached-test
           required: "false"
       - run: test "${{ steps.soft.outputs.installed }}" = "false"
+
+  # A set that pulls in upgrades of system libraries with Pre-Depends
+  # (mount and util-linux on libblkid1 via libblkid-dev, 2026-12-09). dpkg -i
+  # in file order failed on it; apt orders it. Whether the runner image lags
+  # the archive, and so needs the upgrade, varies over time.
+  pre-depends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - id: first
+        uses: ./apt-cached
+        with:
+          packages: libblkid-dev libmount-dev uuid-dev
+      - id: second
+        uses: ./apt-cached
+        with:
+          packages: libblkid-dev libmount-dev uuid-dev
+      - run: |
+          test "${{ steps.first.outputs.installed }}" = "true"
+          test "${{ steps.second.outputs.installed }}" = "true"
+          echo "first cache-hit=${{ steps.first.outputs.cache-hit }} second cache-hit=${{ steps.second.outputs.cache-hit }}"
