@@ -217,16 +217,21 @@ cleanup() {
   fi
   [ -n "$tmp_root" ] && rm -rf "${tmp_root:?}"
   tmp_root=""
-  git worktree prune >/dev/null 2>&1
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
 # record TREE: keep the last 50 passing (tree, command) pairs.
+# The temp file is unique per process and replaced by rename, so two pushes at
+# once cannot corrupt the file; at worst one of them loses its line (harmless:
+# the tree is tested again).
 record() {
-  { grep -vxF "$1 $cmd_key" "$state" 2>/dev/null || true; } >"$state.new"
-  printf '%s %s\n' "$1" "$cmd_key" >>"$state.new"
-  tail -n 50 "$state.new" >"$state" && rm -f "$state.new"
+  local tmp="$state.$$"
+  {
+    { grep -vxF "$1 $cmd_key" "$state" 2>/dev/null || true; }
+    printf '%s %s\n' "$1" "$cmd_key"
+  } | tail -n 50 >"$tmp" && mv -f "$tmp" "$state"
+  rm -f "$tmp"
 }
 
 for commit in "${commits[@]}"; do
