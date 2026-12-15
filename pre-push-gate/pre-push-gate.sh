@@ -163,6 +163,16 @@ for sha in "${shas[@]}"; do
   [ "$dup" -eq 1 ] || commits+=("$c")
 done
 
+# The user's git configuration must not decide the verdict. Every git call that
+# builds the checkout or judges it is made with these overrides: no hooks
+# (core.hooksPath), no fsmonitor daemon or hook, no line-ending conversion, no
+# user attributes or excludes, no sparse checkout, no untracked cache. What is
+# left to the configuration is what describes the filesystem: core.filemode,
+# core.symlinks, core.ignorecase, and the clone's own .git/info/attributes.
+GATE_GIT=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.autocrlf=false
+  -c core.attributesFile=/dev/null -c core.excludesFile=/dev/null
+  -c core.sparseCheckout=false -c core.untrackedCache=false)
+
 tmp_root=""
 wt=""
 child=""
@@ -219,8 +229,15 @@ for commit in "${commits[@]}"; do
   # the like) stays. GIT_INDEX_FILE, GIT_WORK_TREE and GIT_PREFIX go: they name
   # the CALLER'S index and checkout, and `worktree add` would write the new
   # checkout's index into the caller's.
+  # --no-checkout, then read-tree: `worktree add` would run the clone's
+  # post-checkout hook (and any hook the user's config names); read-tree runs
+  # none. The checkout itself is made with GATE_GIT (see above).
   env -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX \
-    git worktree add -q --detach "$wt" "$commit" >&2 || die "cannot create a worktree of $commit"
+    git "${GATE_GIT[@]}" worktree add -q --detach --no-checkout "$wt" "$commit" >&2 || die "cannot create a worktree of $commit"
+  (
+    . "$here/lib/clean-git-env.sh"
+    cd "$wt" && git "${GATE_GIT[@]}" read-tree -u --reset HEAD
+  ) >&2 || die "cannot check out $commit"
 
   # Tools first, listed in the PUSHED commit (not the checkout): a missing tool
   # would otherwise fail a suite minutes in.
@@ -281,9 +298,15 @@ for commit in "${commits[@]}"; do
   # links are our own doing and are not counted.
   excludes=()
   for l in ${made[@]+"${made[@]}"}; do excludes+=(":(exclude)$l"); done
+  # Tracked changes from status; untracked files from ls-files with only the
+  # committed .gitignore files as excludes. status would also honour the
+  # clone's .git/info/exclude and the user's core.excludesFile, so a command
+  # could leave a file there unnoticed.
   changed=$(
     . "$here/lib/clean-git-env.sh"
-    cd "$wt" && git status --porcelain --untracked-files=all -- . ${excludes[@]+"${excludes[@]}"}
+    cd "$wt" || exit 1
+    git "${GATE_GIT[@]}" status --porcelain --untracked-files=no -- . ${excludes[@]+"${excludes[@]}"}
+    git "${GATE_GIT[@]}" ls-files --others --exclude-per-directory=.gitignore -- . ${excludes[@]+"${excludes[@]}"} | sed 's/^/?? /'
   )
   if [ -n "$changed" ]; then
     {
