@@ -145,6 +145,14 @@ check "status: a generated file is caught with showUntrackedFiles=no" 1 "$(gate 
 check "status: ... as an unclean tree" 1 "$(grep -c 'not clean' "$WORK/out")"
 git config --unset status.showUntrackedFiles
 
+# --- a command that commits its own changes: the pushed tree was not tested --
+newtree "head-moved"
+check "head: a command that auto-commits a fix blocks" 1 "$(gate -- sh -c 'echo fixed >> f && git commit -q -am autofix')"
+check "head: ... the message says HEAD moved" 1 "$(grep -c 'HEAD moved' "$WORK/out")"
+check "head: a command that commits an empty change blocks too" 1 "$(gate -- sh -c 'git commit -q --allow-empty -m e')"
+check "head: the pushed branch did not move" "main" "$(git rev-parse --abbrev-ref HEAD)"
+check "head: a command that checks out the same commit passes" 0 "$(gate -- sh -c 'git checkout -q --detach HEAD')"
+
 # --- --prepare ---------------------------------------------------------------
 newtree three
 check "prepare: it runs in the worktree before the command" 0 "$(gate --prepare 'echo ready > prepared' -- sh -c '[ "$(cat prepared)" = ready ]')"
