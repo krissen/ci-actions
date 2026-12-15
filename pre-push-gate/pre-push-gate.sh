@@ -164,14 +164,27 @@ for sha in "${shas[@]}"; do
 done
 
 # The user's git configuration must not decide the verdict. Every git call that
-# builds the checkout or judges it is made with these overrides: no hooks
-# (core.hooksPath), no fsmonitor daemon or hook, no line-ending conversion, no
-# user attributes or excludes, no sparse checkout, no untracked cache. What is
-# left to the configuration is what describes the filesystem: core.filemode,
-# core.symlinks, core.ignorecase, and the clone's own .git/info/attributes.
-GATE_GIT=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.autocrlf=false
+# builds the checkout or judges it is made with these overrides. They are the
+# settings that git's documentation says change what is written to the working
+# tree or how a change is detected, set to their defaults:
+#   content written:    core.autocrlf, core.eol, core.safecrlf, core.attributesFile,
+#                       core.sparseCheckout, core.sparseCheckoutCone
+#   change detection:   core.ignoreStat, core.trustctime, core.checkStat,
+#                       core.fsmonitor, core.untrackedCache, core.splitIndex,
+#                       core.excludesFile (untracked files are listed with the
+#                       committed .gitignore files only, see below)
+#   side effects:       core.hooksPath
+# What is left to the configuration is what describes the filesystem:
+# core.filemode, core.symlinks, core.ignorecase, and the clone's own
+# .git/info/attributes. The tests (git_config_test.sh) cross every setting
+# above with four outcomes: the committed bytes arrive, a clean command passes,
+# an autofix blocks, a generated file blocks.
+GATE_GIT=(-c core.hooksPath=/dev/null -c core.fsmonitor=false
+  -c core.autocrlf=false -c core.eol=lf -c core.safecrlf=false
   -c core.attributesFile=/dev/null -c core.excludesFile=/dev/null
-  -c core.sparseCheckout=false -c core.untrackedCache=false)
+  -c core.sparseCheckout=false -c core.sparseCheckoutCone=false
+  -c core.untrackedCache=false -c core.splitIndex=false
+  -c core.ignoreStat=false -c core.trustctime=true -c core.checkStat=default)
 
 tmp_root=""
 wt=""
