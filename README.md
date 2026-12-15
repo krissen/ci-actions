@@ -137,16 +137,16 @@ Do not symlink the cached venv into the worktree from `--prepare`: that link is 
 
 ### Running prek inside the gate: use the same prek version
 
-If the command runs prek itself (a `make check` that starts with `prek run --all-files`), the prek that runs the hook and the prek that the command starts must be the same version. Mixing 0.5.x and 0.6.x can deadlock the push, and a 0.5.x prek started anywhere on the machine waits for as long as a 0.6.x prek is running.
+If the command runs prek itself (a `make check` that starts with `prek run --all-files`), the prek that runs the hook and the prek that the command starts must be the same version. Mixing 0.5.x and 0.6.x can deadlock the push, and a 0.5.x prek started anywhere on the machine with the same prek store waits for as long as a 0.6.x prek is running.
 
 The cause is the lock on the prek store (`<PREK_HOME>/.lock`, by default `~/.cache/prek/.lock`). Read from the source of [j178/prek](https://github.com/j178/prek) at the tags `v0.5.2` and `v0.6.1`:
 
 | prek | what it holds on `.lock` | where |
 |---|---|---|
-| 0.5.x | an **exclusive** lock, only while it clones hook repositories and builds hook environments; released before the hook runs | `crates/prek/src/store.rs:290` (`lock_async`), `cli/run/run.rs:137` and `:368` |
+| 0.5.x | an **exclusive** lock; in `prek run` only while it clones hook repositories and builds hook environments; released before the hook runs (`prek install`, `list`, `exec` and `cache gc` take it too) | `crates/prek/src/store.rs:290` (`lock_async`), `cli/run/run.rs:137` and `:368` |
 | 0.6.x | a **shared** lock for the whole life of the process; the exclusive step moved to `.write.lock`, which is released before a hook runs | `main.rs:237` (`Store::open`), `store.rs:101` (`acquire_shared`), `store.rs:170` (`write_lock`), `cli/run/run.rs:170` and `:483`; the doc comment on `write_lock` says the guard is dropped before a hook runs "so a nested `prek run` can acquire it" |
 
-Two prek processes of the same version therefore only wait for each other while one clones or installs. A 0.5.x prek needs the exclusive lock and a 0.6.x prek holds a shared one for as long as it runs, so they exclude each other: a 0.6.x prek runs your gate (minutes) and a 0.5.x prek starts anywhere on the machine, in another repository or inside the gate, and the 0.5.x prek waits until the 0.6.x one exits. If the 0.5.x prek is the one the gate's own command started, the two wait for each other and nothing ever finishes: the push hangs until `--timeout` kills the process group.
+Two prek processes of the same version therefore only wait for each other while one clones or installs. A 0.5.x prek needs the exclusive lock and a 0.6.x prek holds a shared one for as long as it runs, so they exclude each other: a 0.6.x prek runs your gate (minutes) and a 0.5.x prek with the same store starts, in another repository or inside the gate, and the 0.5.x prek waits until the 0.6.x one exits. If the 0.5.x prek is the one the gate's own command started, the two wait for each other and nothing ever finishes: the push hangs until `--timeout` kills the process group.
 
 Measured with prek 0.5.2 and 0.6.1, each case with its own `PREK_HOME` (repository A pushes with a gate that sleeps 60 s; repository B acts 15 s later):
 
