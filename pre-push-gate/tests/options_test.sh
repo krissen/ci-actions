@@ -114,13 +114,37 @@ check "multi: a bad list on the first ref blocks" 1 "$(gate_refs "$bad" "$good")
 check "multi: nothing ran for the bad ref" 1 "$(( $(count) - b ))"
 check "multi: good lists on both refs pass" 0 "$(gate_refs "$good" "$(git rev-parse HEAD)")"
 
+# --- a SHA-256 repository: a deletion's all-zero id is 64 characters --------
+if git init -q -b main --object-format=sha256 "$WORK/w256" 2>/dev/null; then
+  (
+    cd "$WORK/w256" || exit 1
+    echo one >f
+    git add f
+    git commit -q -m one
+    z=$(printf '%064d' 0)
+    c=$(git rev-parse HEAD)
+    printf 'refs/heads/gone %s refs/heads/gone %s\n' "$z" "$c" |
+      "$BASH" "$GATE" -- sh -c "echo run >> '$runs'" >"$WORK/out" 2>&1
+    echo "$?" >"$WORK/rc-del"
+    b=$(count)
+    printf 'refs/heads/gone %s refs/heads/gone %s\nrefs/heads/main %s refs/heads/main %s\n' "$z" "$c" "$c" "$z" |
+      "$BASH" "$GATE" -- sh -c "echo run >> '$runs'" >"$WORK/out2" 2>&1
+    echo "$? $(( $(count) - b ))" >"$WORK/rc-mixed"
+  )
+  check "sha256: a deletion alone does nothing" 0 "$(cat "$WORK/rc-del")"
+  check "sha256: ... and says so" 1 "$(grep -c 'only deletions' "$WORK/out")"
+  check "sha256: a deletion next to an update runs the update" "0 1" "$(cat "$WORK/rc-mixed")"
+else
+  echo "SKIP: this git cannot make a sha256 repository"
+fi
+
 # --- --prepare ---------------------------------------------------------------
 newtree three
 check "prepare: it runs in the worktree before the command" 0 "$(gate --prepare 'echo ready > prepared' -- sh -c '[ "$(cat prepared)" = ready ]')"
 check "prepare: the file it made is gone with the worktree" "" "$(ls prepared 2>/dev/null)"
 newtree four
 check "prepare: a failing prepare blocks" 1 "$(gate --prepare 'exit 3' -- sh -c "echo run >> '$runs'")"
-check "prepare: the command did not run" 4 "$(count)"
+check "prepare: the command did not run" 5 "$(count)"
 check "prepare: the failure is named" 1 "$(grep -c -- '--prepare failed' "$WORK/out")"
 check "prepare: a prepare that leaves a tracked-looking file blocks" 1 "$(gate --prepare 'echo x > notignored' -- true)"
 check "prepare: ... as an unclean tree" 1 "$(grep -c 'not clean' "$WORK/out")"

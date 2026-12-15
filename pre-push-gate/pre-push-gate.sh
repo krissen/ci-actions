@@ -40,7 +40,15 @@
 set -u
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-zero=0000000000000000000000000000000000000000
+
+# is_zero_oid VALUE: git's "no object" for a deleted ref, all zeros whatever
+# the object format (40 for SHA-1, 64 for SHA-256).
+is_zero_oid() {
+  case "$1" in
+    '' | *[!0]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
 
 # shellcheck source=lib/run-timeout.sh
 . "$here/lib/run-timeout.sh"
@@ -131,7 +139,7 @@ if [ ! -t 0 ]; then
   while IFS=' ' read -r -t 2 _lref lsha _rref _rsha; do
     [ -n "${lsha:-}" ] || continue
     saw_ref=1
-    [ "$lsha" = "$zero" ] || shas+=("$lsha")
+    is_zero_oid "$lsha" || shas+=("$lsha")
   done
 fi
 if [ "$saw_ref" -eq 1 ] && [ "${#shas[@]}" -eq 0 ]; then
@@ -139,7 +147,7 @@ if [ "$saw_ref" -eq 1 ] && [ "${#shas[@]}" -eq 0 ]; then
   exit 0
 fi
 if [ "${#shas[@]}" -eq 0 ]; then
-  if [ "${PRE_COMMIT_TO_REF:-}" = "$zero" ] || [ "${PRE_COMMIT_LOCAL_BRANCH:-}" = "(delete)" ]; then
+  if is_zero_oid "${PRE_COMMIT_TO_REF:-}" || [ "${PRE_COMMIT_LOCAL_BRANCH:-}" = "(delete)" ]; then
     echo "pre-push-gate: only deletions pushed, nothing to check" >&2
     exit 0
   fi
