@@ -71,6 +71,18 @@ Everything before `--` is an option of the gate; everything after it is the comm
 
 Hooks are per clone. Either install prek's own hook, `prek install --hook-type pre-push`, or, if you use a global hooks dispatcher that is set up to look for the setting, `git config prek.enabled true` (that setting belongs to such a dispatcher, not to prek itself). Bypass once with `git push --no-verify`; the gate says so every time it blocks.
 
+### Pushing several refs at once
+
+How many of the pushed refs are tested depends on how git reaches the gate:
+
+| how the gate is run | refs tested |
+|---|---|
+| as git's own `pre-push` hook (`.git/hooks/pre-push` runs the script, or a dispatcher passes git's stdin on) | every ref: git sends all of them as lines on stdin, and a failing one blocks the push |
+| through prek or pre-commit as installed by `prek install` | **one: the first.** Both pass the hook a single ref in `PRE_COMMIT_TO_REF` and nothing on stdin. Measured with prek 0.6.1: `git push origin a b c` ran the gate once, on `a` |
+| through a dispatcher that runs prek once per pushed ref | every ref, each in its own run |
+
+The gate cannot recover refs the runner does not hand over. If you push several branches in one command, push them one at a time, or run the gate as git's own hook, for example `.git/hooks/pre-push` with `exec path/to/pre-push-gate.sh --tools .gate-tools -- make gate` (copy the `pre-push-gate/` directory into the repository, or into a clone of this one, to have a stable path). The tests cover the first and the second row; the third is the dispatcher's business.
+
 ### What it does
 
 - The command runs in a detached worktree of the commit being pushed (from the ref lines on stdin, else `PRE_COMMIT_TO_REF`, else `HEAD`), like a fresh clone. Uncommitted edits, a file that was never `git add`ed and another checked-out branch cannot make a tree pass that the push does not contain. The worktree is removed afterwards, also on `INT`, `TERM` and `HUP`.
