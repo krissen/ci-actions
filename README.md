@@ -78,6 +78,7 @@ Hooks are per clone. Either install prek's own hook, `prek install --hook-type p
 - The tree id of each passing commit is stored, together with a hash of the command line, in `pre-push-gate-passed` under the git common directory (shared by all worktrees of the clone). Pushing the same tree again with the same command, such as a rebase without content change, skips the run; a changed command or option does not inherit an old pass. The last 50 passes are kept.
 - A push that only deletes refs does nothing.
 - The command runs with git's repository variables unset (`GIT_DIR`, `GIT_INDEX_FILE`, ... as listed by `git rev-parse --local-env-vars`) and without `PRE_COMMIT*` and `PREK_HOOK_*`. Otherwise a suite's own `git init` / `git commit` / `git config` lands in the repository being pushed, and a nested `prek run` thinks it is inside the push.
+- Your git configuration does not decide the verdict. The checkout is made with `worktree add --no-checkout` and `read-tree`, so no `post-checkout` hook runs (neither the clone's nor one named by `core.hooksPath`), and with hooks, fsmonitor, `core.autocrlf`, attribute and exclude files and sparse checkout switched off, so the command sees the committed bytes. The clean-tree check takes tracked changes from `git status` and untracked files from `git ls-files` with only the committed `.gitignore` files, so `status.showUntrackedFiles`, `core.excludesFile` and the clone's `.git/info/exclude` cannot hide a generated file. Left as configured, because they describe the filesystem: `core.filemode`, `core.symlinks`, `core.ignorecase` and `.git/info/attributes`. The command itself, and `--prepare`, run with your configuration as it is.
 - It needs bash (3.2 is enough), git (the suites use 2.28 or later), python 3 (for the timeout, since macOS has no `timeout`) and `pkill`. The suites in this repository run under the system bash on Linux and macOS.
 
 ### The tool list
@@ -126,7 +127,7 @@ The gate's two helpers are in `pre-push-gate/lib/`: `clean-git-env.sh` (source i
 
 ### Tests
 
-`pre-push-gate/tests/run-all.sh` runs every suite: the hook with real pushes, the options, the timeout helper, the git environment helper, and one pass through a real prek (hook source at a `file://` rev, victim repository pushed from a linked worktree, victim's branches, tags and config compared before and after). CI runs it on Ubuntu and macOS, under the system bash.
+`pre-push-gate/tests/run-all.sh` runs every suite: the hook with real pushes, the options, a matrix of git configuration settings that must not matter, the timeout helper, the git environment helper, and one pass through a real prek (hook source at a `file://` rev, victim repository pushed from a linked worktree, victim's branches, tags and config compared before and after). CI runs it on Ubuntu and macOS, under the system bash.
 
 ### Prior art
 
