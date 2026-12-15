@@ -90,3 +90,29 @@ jobs:
           test "${{ steps.first.outputs.installed }}" = "true"
           test "${{ steps.second.outputs.installed }}" = "true"
           echo "first cache-hit=${{ steps.first.outputs.cache-hit }} second cache-hit=${{ steps.second.outputs.cache-hit }}"
+
+  # The pre-push-gate hook: shellcheck, then every suite under the system bash
+  # (3.2 on macOS, so the old-bash promise is tested, not assumed), including a
+  # run through a real prek.
+  pre-push-gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install prek
+        run: |
+          python3 -m venv "$RUNNER_TEMP/prek-venv"
+          "$RUNNER_TEMP/prek-venv/bin/pip" install --quiet prek
+          echo "$RUNNER_TEMP/prek-venv/bin" >> "$GITHUB_PATH"
+      - name: Install shellcheck
+        run: command -v shellcheck || brew install shellcheck
+      - name: shellcheck
+        run: shellcheck -x --severity=warning pre-push-gate/pre-push-gate.sh pre-push-gate/lib/*.sh pre-push-gate/tests/*.sh
+      - name: Suites
+        env:
+          REQUIRE_PREK: "1"
+        run: /bin/bash pre-push-gate/tests/run-all.sh
