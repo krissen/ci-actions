@@ -37,7 +37,8 @@ n=0
 newtree() { # a new tree for every cell, so no cell skips on an earlier pass
   n=$((n + 1))
   echo "cell $n" >>f
-  git commit -q -am "cell $n"
+  git add f # explicit: -a would miss the change under core.ignoreStat
+  git commit -q -m "cell $n" >/dev/null
 }
 unclean() { grep -c 'not clean' "$WORK/out"; }
 gen='echo gen > generated.txt'
@@ -141,6 +142,36 @@ check "control: plain checkout converts with a global attributes file" yes "$(gr
 git worktree remove --force "$WORK/ctrl"
 check "core.attributesFile: the command sees the committed bytes" 0 "$(gate -- sh -c "$crcheck")"
 git config --global --unset core.attributesFile
+
+# --- the matrix: every setting x four outcomes --------------------------------
+# Each setting goes into the global configuration in turn, with committed
+# attributes that make f a text file (so eol/autocrlf conversions apply). The
+# four outcomes: the command sees the committed bytes, a clean command passes,
+# an autofix blocks, a generated file blocks.
+printf '* text\n' >.gitattributes
+git add .gitattributes
+git commit -q -m attributes
+printf 'generated.txt\n' >"$WORK/ignore-generated"
+printf '* text eol=crlf\n' >"$WORK/attr-crlf"
+settings="core.autocrlf=true core.autocrlf=input core.eol=crlf core.safecrlf=true
+core.ignoreStat=true core.trustctime=false core.checkStat=minimal core.splitIndex=true
+core.untrackedCache=true core.sparseCheckout=true core.sparseCheckoutCone=true
+core.hooksPath=$WORK/hooks core.fsmonitor=$fsm
+core.excludesFile=$WORK/ignore-generated core.attributesFile=$WORK/attr-crlf
+status.showUntrackedFiles=no status.showUntrackedFiles=normal"
+for kv in $settings; do
+  key=${kv%%=*}
+  val=${kv#*=}
+  git config --global "$key" "$val"
+  newtree
+  check "matrix $kv: the committed bytes arrive" 0 "$(gate -- sh -c "$crcheck")"
+  check "matrix $kv: a clean command passes" 0 "$(gate -- true)"
+  check "matrix $kv: an autofix blocks" 1 "$(gate -- sh -c 'echo fixed >> f')"
+  check "matrix $kv: ... as an unclean tree" 1 "$(unclean)"
+  check "matrix $kv: a generated file blocks" 1 "$(gate -- sh -c "$gen")"
+  git config --global --unset "$key"
+done
+check "matrix: no temp directory left" 0 "$(leftovers)"
 
 # --- the pushed repository itself ---------------------------------------------
 snap() { { git for-each-ref; git symbolic-ref -q HEAD; cat .git/config; ls .git/worktrees 2>&1; git status --porcelain; } 2>&1; }
