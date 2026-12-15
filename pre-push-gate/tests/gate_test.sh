@@ -177,6 +177,42 @@ check "interrupt: worktree removed" "$wt_before" "$(wtlist)"
 check "interrupt: temp directory removed" 0 "$(leftovers)"
 check "interrupt: the check was killed" "" "$(pgrep -f 'sleep 37$')"
 
+# The gate touches only its own worktree registration: another worktree of the
+# clone whose directory is gone (an unmounted volume, a renamed directory) must
+# survive a run that passes, one that fails and one that is interrupted.
+git worktree add -q "$WORK/other" -b other-wt
+mv "$WORK/other" "$WORK/other-unplugged"
+other_reg() { find .git/worktrees -mindepth 1 -maxdepth 1 -name 'other*' | wc -l | tr -d '[:space:]'; }
+check "control: the unplugged worktree is registered and prunable" "1/1" "$(other_reg)/$(git worktree list --porcelain | grep -c '^prunable')"
+export GATE_STUB="echo run >> '$runs'; [ ! -e '$failflag' ]"
+echo unplugged1 >>f
+git commit -q -am unplugged1
+check "unplugged worktree: a passing run" 0 "$(push origin main)"
+check "unplugged worktree: ... leaves its registration" 1 "$(other_reg)"
+echo unplugged2 >>f
+git commit -q -am unplugged2
+touch "$failflag"
+check "unplugged worktree: a failing run" 1 "$(push origin main)"
+check "unplugged worktree: ... leaves its registration" 1 "$(other_reg)"
+rm "$failflag"
+export GATE_STUB="echo started >> '$WORK/started2'; exec sleep 36"
+rm -f "$WORK/started2"
+PRE_COMMIT_TO_REF=$(git rev-parse main) "$BASH" "$GATE" -- bash -c "$GATE_STUB" </dev/null >"$WORK/out" 2>&1 &
+pp=$!
+for _ in $(seq 1 50); do
+  [ -s "$WORK/started2" ] && break
+  sleep 0.2
+done
+kill -TERM "$pp"
+wait "$pp"
+check "unplugged worktree: an interrupted run exits 143" 143 "$?"
+check "unplugged worktree: ... leaves its registration" 1 "$(other_reg)"
+check "unplugged worktree: ... and the gate's own is gone (only the unplugged one is left)" "$((wt_before + 1))" "$(wtlist)"
+git worktree remove --force "$WORK/other-unplugged" 2>/dev/null
+git worktree prune
+git branch -q -D other-wt
+export GATE_STUB="echo run >> '$runs'; [ ! -e '$failflag' ]"
+
 # The timeout kills the whole process group and blocks the push.
 export GATE_STUB="sleep 38 & sleep 39 & wait"
 GATE_OPTS="--timeout 1"

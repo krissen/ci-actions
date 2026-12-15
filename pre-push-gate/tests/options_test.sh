@@ -161,6 +161,21 @@ newtree "tool-ignored"
 check "ignore: a tool's self-ignoring directory is not a change" 0 "$(gate -- sh -c 'mkdir .cache && printf "*\n" > .cache/.gitignore && echo x > .cache/data')"
 check "ignore: a plain generated file next to it still blocks" 1 "$(gate -- sh -c 'mkdir .cache && printf "*\n" > .cache/.gitignore && echo x > generated.txt')"
 
+# --- concurrent runs: the state file stays intact -----------------------------
+newtree concurrent
+pids=""
+for i in 1 2 3 4 5 6; do
+  PRE_COMMIT_TO_REF=$(head_sha) "$BASH" "$GATE" -- sh -c "sleep 0.$i" </dev/null >"$WORK/out-c$i" 2>&1 &
+  pids="$pids $!"
+done
+rc=0
+for p in $pids; do wait "$p" || rc=1; done
+st=$(git rev-parse --git-common-dir)/pre-push-gate-passed
+check "concurrent: all six runs passed" 0 "$rc"
+check "concurrent: every state line is well formed" 0 "$(grep -vcE '^[0-9a-f]{40,64} [0-9a-f]{40,64}$' "$st")"
+check "concurrent: no temp file left next to the state" 1 "$(find "$(dirname "$st")" -maxdepth 1 -name 'pre-push-gate-passed*' | wc -l | tr -d '[:space:]')"
+check "concurrent: no worktree left" 1 "$(git worktree list | wc -l | tr -d '[:space:]')"
+
 # --- --prepare ---------------------------------------------------------------
 newtree three
 check "prepare: it runs in the worktree before the command" 0 "$(gate --prepare 'echo ready > prepared' -- sh -c '[ "$(cat prepared)" = ready ]')"
