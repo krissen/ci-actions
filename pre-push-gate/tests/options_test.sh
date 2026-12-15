@@ -138,6 +138,13 @@ else
   echo "SKIP: this git cannot make a sha256 repository"
 fi
 
+# --- the clean-tree check ignores status.showUntrackedFiles ------------------
+git config status.showUntrackedFiles no
+newtree untracked-config
+check "status: a generated file is caught with showUntrackedFiles=no" 1 "$(gate -- sh -c 'echo gen > generated.txt')"
+check "status: ... as an unclean tree" 1 "$(grep -c 'not clean' "$WORK/out")"
+git config --unset status.showUntrackedFiles
+
 # --- --prepare ---------------------------------------------------------------
 newtree three
 check "prepare: it runs in the worktree before the command" 0 "$(gate --prepare 'echo ready > prepared' -- sh -c '[ "$(cat prepared)" = ready ]')"

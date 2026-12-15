@@ -283,7 +283,7 @@ for commit in "${commits[@]}"; do
   for l in ${made[@]+"${made[@]}"}; do excludes+=(":(exclude)$l"); done
   changed=$(
     . "$here/lib/clean-git-env.sh"
-    cd "$wt" && git status --porcelain -- . ${excludes[@]+"${excludes[@]}"}
+    cd "$wt" && git status --porcelain --untracked-files=all -- . ${excludes[@]+"${excludes[@]}"}
   )
   if [ -n "$changed" ]; then
     {
