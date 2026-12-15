@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# pre-push-gate.sh -- run a command (the test suites) on the pushed commit, in
+# a throwaway worktree, before a push; block the push when it fails.
+#
+# Usage (a prek / pre-commit hook, stage pre-push; see the README):
+#   pre-push-gate.sh [--tools FILE] [--setup-hint TEXT] [--timeout SECONDS]
+#                    [--prepare CMD] [--link PATH]... -- COMMAND [ARG...]
+#
+# Behaviour:
+#   - a push that only deletes branches/tags does nothing;
+#   - the pushed commit is the one on stdin (ref lines "<lref> <lsha> <rref>
+#     <rsha>", read when stdin is not a terminal), else PRE_COMMIT_TO_REF, else
+#     the ref in PRE_COMMIT_LOCAL_BRANCH, else HEAD;
+#   - the command runs in a throwaway detached worktree of that commit, like a
+#     fresh clone: uncommitted edits, a file never `git add`ed or another
+#     checked-out branch cannot make a tree pass that the push does not
+#     contain. The worktree is removed afterwards, also on INT/TERM/HUP;
+#   - a run that leaves any change in the worktree (an autofix, a generated
+#     file) fails: the pushed tree was not clean;
+#   - the tree id of each passing commit is stored, together with a hash of the
+#     command line, under the git common dir (shared by all worktrees). Pushing
+#     the same tree with the same command again skips the run; a changed
+#     command does not inherit an old pass;
+#   - the run is bounded (--timeout, default 3600 s); on timeout the whole
+#     process group is killed;
+#   - the command runs with a clean git environment and without PRE_COMMIT* or
+#     PREK_HOOK_* variables, so a suite's own `git init`/`git config` and a nested prek
+#     cannot reach the pushed repository;
+#   - bypass: `git push --no-verify` (skips the tests, and the messages say so).
+#
+# Arguments are never passed through eval. The command after `--` runs as argv.
+# --prepare is a shell string (bash -c) from your own config, run in the
+# worktree before the command, under the same timeout.
+#
+# The command can source the helpers in "$PRE_PUSH_GATE_LIB" (clean-git-env.sh,
+# run-timeout.sh). PRE_PUSH_GATE_COMMIT holds the commit under test.
+#
+# Exit: 0 pass or nothing to do, 1 blocked, 2 usage error.
+
+set -u
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+zero=0000000000000000000000000000000000000000
+
+# shellcheck source=lib/run-timeout.sh
+. "$here/lib/run-timeout.sh"
+
+die() {
+  {
+    echo "pre-push-gate: $*"
+    echo "pre-push-gate: bypass with 'git push --no-verify' -- this skips the tests."
+  } >&2
+  exit 1
+}
+
+usage() {
+  {
+    [ "$#" -gt 0 ] && echo "pre-push-gate: $*"
+    echo "usage: pre-push-gate.sh [--tools FILE] [--setup-hint TEXT] [--timeout SECONDS]"
+    echo "                        [--prepare CMD] [--link PATH]... -- COMMAND [ARG...]"
+  } >&2
+  exit 2
+}
+
+tools_file=""
+setup_hint=""
+check_timeout=3600
+prepare=""
+links=()
+cmd=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --tools | --setup-hint | --timeout | --prepare | --link)
+      [ "$#" -ge 2 ] || usage "$1 needs a value"
+      case "$1" in
+        --tools) tools_file=$2 ;;
+        --setup-hint) setup_hint=$2 ;;
+        --timeout) check_timeout=$2 ;;
+        --prepare) prepare=$2 ;;
+        --link) links+=("$2") ;;
+      esac
+      shift 2
+      ;;
+    --)
+      shift
+      cmd=("$@")
+      break
+      ;;
+    *) usage "unknown argument '$1' (the command goes after --)" ;;
+  esac
+done
+[ "${#cmd[@]}" -gt 0 ] || usage "no command: put it after --"
+case "$check_timeout" in '' | *[!0-9]* | 0) usage "--timeout needs a positive number of seconds, got '$check_timeout'" ;; esac
+
+# repo_path VALUE WHAT: a path inside the repository (relative, no '..', not .git).
+repo_path() {
+  case "$1" in
+    '' | /* | .. | ../* | */.. | */../* | .git | .git/* | ./.git | ./.git/*)
+      usage "$2 must be a path inside the repository, got '$1'"
+      ;;
+  esac
+}
+[ -z "$tools_file" ] || repo_path "$tools_file" "--tools"
+for l in ${links[@]+"${links[@]}"}; do repo_path "$l" "--link"; done
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git work tree"
+cd "$top" || die "cannot enter $top"
+
+common=$(git rev-parse --git-common-dir) || die "cannot find the git directory"
+case "$common" in
+  /*) ;;
+  *) common="$top/$common" ;;
+esac
+state="$common/pre-push-gate-passed"
+
+# The state key: tree id plus a hash of everything that decides what is run.
+# NUL-separated, so no argument can run into the next.
+cmd_key=$(
+  {
+    printf 'v1\0%s\0%s\0' "$tools_file" "$prepare"
+    for l in ${links[@]+"${links[@]}"}; do printf 'link\0%s\0' "$l"; done
+    printf 'cmd\0'
+    printf '%s\0' "${cmd[@]}"
+  } | git hash-object --stdin
+) || die "cannot hash the command line"
+
+# Pushed objects: from stdin ref lines when given, else the environment.
+shas=()
+saw_ref=0
+if [ ! -t 0 ]; then
+  while IFS=' ' read -r -t 2 _lref lsha _rref _rsha; do
+    [ -n "${lsha:-}" ] || continue
+    saw_ref=1
+    [ "$lsha" = "$zero" ] || shas+=("$lsha")
+  done
+fi
+if [ "$saw_ref" -eq 1 ] && [ "${#shas[@]}" -eq 0 ]; then
+  echo "pre-push-gate: only deletions pushed, nothing to check" >&2
+  exit 0
+fi
+if [ "${#shas[@]}" -eq 0 ]; then
+  if [ "${PRE_COMMIT_TO_REF:-}" = "$zero" ] || [ "${PRE_COMMIT_LOCAL_BRANCH:-}" = "(delete)" ]; then
+    echo "pre-push-gate: only deletions pushed, nothing to check" >&2
+    exit 0
+  fi
+  shas+=("${PRE_COMMIT_TO_REF:-${PRE_COMMIT_LOCAL_BRANCH:-HEAD}}")
+fi
+
+# Resolve to commits, drop repeats.
+commits=()
+for sha in "${shas[@]}"; do
+  c=$(git rev-parse --verify -q "$sha^{commit}") || die "cannot resolve pushed object $sha"
+  dup=0
+  for have in ${commits[@]+"${commits[@]}"}; do [ "$have" = "$c" ] && dup=1; done
+  [ "$dup" -eq 1 ] || commits+=("$c")
+done
+
+tmp_root=""
+wt=""
+child=""
+
+# unlink_links: remove the symlinks made by --link. What they point at is the
+# caller's, so they go before the worktree does (a symlink, never its target).
+unlink_links() {
+  local l
+  [ -n "$wt" ] || return 0
+  for l in ${links[@]+"${links[@]}"}; do
+    [ -L "${wt:?}/${l:?}" ] && rm -f "${wt:?}/${l:?}"
+  done
+  return 0
+}
+
+# shellcheck disable=SC2329 # invoked by the EXIT trap
+cleanup() {
+  if [ -n "$child" ]; then
+    # TERM the command's own supervisor (run_timeout: it kills the whole
+    # process group) and wait for the subshell around it, so nothing outlives us.
+    pkill -TERM -P "$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null
+    wait "$child" 2>/dev/null
+    child=""
+  fi
+  if [ -n "$wt" ]; then
+    unlink_links
+    git worktree remove --force "$wt" >/dev/null 2>&1
+    wt=""
+  fi
+  [ -n "$tmp_root" ] && rm -rf "${tmp_root:?}"
+  tmp_root=""
+  git worktree prune >/dev/null 2>&1
+}
+trap cleanup EXIT
+trap 'exit 143' INT TERM HUP
+
+# record TREE: keep the last 50 passing (tree, command) pairs.
+record() {
+  { grep -vxF "$1 $cmd_key" "$state" 2>/dev/null || true; } >"$state.new"
+  printf '%s %s\n' "$1" "$cmd_key" >>"$state.new"
+  tail -n 50 "$state.new" >"$state" && rm -f "$state.new"
+}
+
+tools_checked=0
+for commit in "${commits[@]}"; do
+  tree=$(git rev-parse "$commit^{tree}") || die "cannot read the tree of $commit"
+  if [ -f "$state" ] && grep -qxF "$tree $cmd_key" "$state"; then
+    echo "pre-push-gate: tree $tree already passed with this command, skipping the run" >&2
+    continue
+  fi
+
+  tmp_root=$(mktemp -d "$(dirname "${TMPDIR:-/tmp}/.")/pre-push-gate.XXXXXX") || die "cannot make a temp directory"
+  wt="$tmp_root/wt"
+  # The one git command that must act on the pushed repository, so GIT_DIR (and
+  # the like) stays. GIT_INDEX_FILE, GIT_WORK_TREE and GIT_PREFIX go: they name
+  # the CALLER'S index and checkout, and `worktree add` would write the new
+  # checkout's index into the caller's.
+  env -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX \
+    git worktree add -q --detach "$wt" "$commit" >&2 || die "cannot create a worktree of $commit"
+
+  # Tools first, listed in the PUSHED commit (not the checkout): a missing tool
+  # would otherwise fail a suite minutes in.
+  if [ "$tools_checked" -eq 0 ] && [ -n "$tools_file" ]; then
+    tools_checked=1
+    [ -r "$wt/$tools_file" ] || die "the tool list '$tools_file' is not in the pushed commit ${commit:0:12}"
+    if ! tools_out=$("$here/lib/check-tools.sh" "$wt/$tools_file" "$setup_hint" 2>&1); then
+      printf '%s\n' "$tools_out" | sed 's/^/pre-push-gate: /' >&2
+      die "a tool the gate needs is missing or too old (list: $tools_file)."
+    fi
+  fi
+
+  # Ignored directories the command needs (.venv, node_modules) are linked in
+  # from the calling checkout. Not for a path the commit itself tracks.
+  for l in ${links[@]+"${links[@]}"}; do
+    if [ -e "$wt/$l" ] || [ -L "$wt/$l" ]; then
+      echo "pre-push-gate: --link $l is tracked in the pushed commit, not linking it" >&2
+    elif [ -e "$top/$l" ]; then
+      mkdir -p "$(dirname "$wt/$l")" || die "cannot link $l"
+      ln -s "$top/$l" "$wt/$l" || die "cannot link $l"
+    else
+      echo "pre-push-gate: --link $l: '$top/$l' does not exist, skipping" >&2
+    fi
+  done
+
+  echo "pre-push-gate: running '${cmd[*]}' on ${commit:0:12} (tree $tree) in a throwaway worktree" >&2
+  echo "pre-push-gate: (bypass with 'git push --no-verify'; that skips the tests)" >&2
+
+  # Run in the background and wait, so a signal reaches the trap at once
+  # instead of after the command. The wrapper runs --prepare, then the command
+  # as argv; both under one timeout.
+  (
+    # shellcheck source=lib/clean-git-env.sh
+    . "$here/lib/clean-git-env.sh"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^(PRE_COMMIT(_|$)|PREK_HOOK_)' || true)
+    export PRE_PUSH_GATE_LIB="$here/lib" PRE_PUSH_GATE_COMMIT="$commit"
+    cd "$wt" || exit 1
+    run_timeout "$check_timeout" bash -c '
+      if [ -n "$1" ]; then
+        bash -c "$1" || { echo "pre-push-gate: --prepare failed" >&2; exit 125; }
+      fi
+      shift
+      exec "$@"' _ "$prepare" "${cmd[@]}" </dev/null
+  ) &
+  child=$!
+  wait "$child"
+  rc=$?
+  child=""
+  case "$rc" in
+    0) ;;
+    124) die "'${cmd[*]}' timed out after ${check_timeout}s, push blocked." ;;
+    *) die "'${cmd[*]}' failed (status $rc), push blocked." ;;
+  esac
+
+  # An autofix or a generated file means the pushed tree was not clean. The
+  # links are our own doing and are not counted.
+  excludes=()
+  for l in ${links[@]+"${links[@]}"}; do [ -L "$wt/$l" ] && excludes+=(":(exclude)$l"); done
+  changed=$(
+    . "$here/lib/clean-git-env.sh"
+    cd "$wt" && git status --porcelain -- . ${excludes[@]+"${excludes[@]}"}
+  )
+  if [ -n "$changed" ]; then
+    {
+      echo "pre-push-gate: '${cmd[*]}' passed but changed the checkout of ${commit:0:12} (an autofix or a generated file):"
+      printf '%s\n' "$changed" | head -n 10 | sed 's/^/pre-push-gate:   /'
+    } >&2
+    die "the pushed tree was not clean; apply the fix, commit and push again."
+  fi
+
+  unlink_links
+  git worktree remove --force "$wt" >/dev/null 2>&1
+  wt=""
+  rm -rf "${tmp_root:?}"
+  tmp_root=""
+  record "$tree"
+  echo "pre-push-gate: passed, recorded tree $tree" >&2
+done
+exit 0
