@@ -188,6 +188,26 @@ check "timeout: nothing left running" "" "$(pgrep -f 'sleep 3[89]$')"
 check "timeout: no worktree or temp directory left" "$wt_before/0" "$(wtlist)/$(leftovers)"
 GATE_OPTS=""
 
+# Several refs in one push, through the plain git hook: every ref is tested, and
+# a failing second ref blocks the whole push (git sends all ref lines on stdin).
+git checkout -q main
+git branch -q m1
+git checkout -q -b m2
+echo m2 >>f
+git commit -q -am m2
+git checkout -q main
+echo m1 >>f
+git commit -q -am m1
+git branch -q -f m1
+git checkout -q m2
+m2_sha=$(git rev-parse m2)
+export GATE_STUB="echo run \$(git rev-parse HEAD) >> '$runs'; [ \"\$(git rev-parse HEAD)\" != \"$m2_sha\" ]"
+before=$(count)
+check "multi-ref: a failing second ref blocks the push" 1 "$(push origin m1 m2)"
+check "multi-ref: both refs were tested" 2 "$(( $(count) - before ))"
+check "multi-ref: nothing reached the remote" 0 "$(git --git-dir="$WORK/remote.git" branch --list 'm[12]' | wc -l | tr -d '[:space:]')"
+git checkout -q main
+
 # A worktree shares the state under the common git dir.
 export GATE_STUB="echo run >> '$runs'; [ ! -e '$failflag' ]"
 git worktree add -q "$WORK/wt" -b wtbranch

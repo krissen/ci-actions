@@ -131,10 +131,21 @@ check "prek: a missing tool blocks" 1 "$(push feature)"
 check "prek: ... naming the tool and the setup hint" 2 "$(grep -c -e 'no-such-tool-xyz' -e 'run: make setup' "$WORK/out")"
 check "prek: ... before the check ran" "$runs_before" "$(logcount)"
 
+# Several refs in one push through prek. NOT a pass/fail check: prek hands the
+# hook one ref (the first) and no ref lines on stdin, so the other refs are not
+# tested (measured with prek 0.6.1; pre-commit does the same). The README says
+# so. This prints what the installed prek does, so a change shows in the log.
+(cd "$WORK/vwt" && printf 'bash\n' >.gate-tools && git commit -q -am "tools back" && git checkout -q -b multi1 && echo m1 >m1 && git add m1 && git commit -q -m m1 && git checkout -q -b multi2 && echo m2 >m2 && git add m2 && git commit -q -m m2)
+runs_before=$(logcount)
+push multi1 multi2 >/dev/null
+echo "NOTE: a push of 2 new refs through prek ran the gate $(( ($(logcount) - runs_before) / 3 )) time(s) (3 log lines per run)"
+run_lines_after_multi=$(logcount)
+git -C "$WORK/vwt" checkout -q feature
+
 # Deleting a branch runs nothing.
 touch "$failflag"
 check "prek: a branch deletion passes" 0 "$(push --delete feature)"
-check "prek: ... and runs nothing" "$runs_before" "$(logcount)"
+check "prek: ... and runs nothing" "$run_lines_after_multi" "$(logcount)"
 rm "$failflag"
 check "prek: the victim is untouched after all of it" "$before" "$(snap)"
 
