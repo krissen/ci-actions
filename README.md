@@ -135,6 +135,38 @@ PYTHONPATH=src "$GATE_VENV_CACHE/$(git hash-object requirements.txt)/bin/python"
 
 Do not symlink the cached venv into the worktree from `--prepare`: that link is not one of the gate's own and shows up in the clean-tree check. Call its interpreter by path, or use `--link`.
 
+### Running prek inside the gate: use the same prek version
+
+If the command runs prek itself (a `make check` that starts with `prek run --all-files`), the prek that runs the hook and the prek that the command starts must be the same version. Mixing 0.5.x and 0.6.x can deadlock the push, and a 0.5.x prek started anywhere on the machine waits for as long as a 0.6.x prek is running.
+
+The cause is the lock on the prek store (`<PREK_HOME>/.lock`, by default `~/.cache/prek/.lock`). Read from the source of [j178/prek](https://github.com/j178/prek) at the tags `v0.5.2` and `v0.6.1`:
+
+| prek | what it holds on `.lock` | where |
+|---|---|---|
+| 0.5.x | an **exclusive** lock, only while it clones hook repositories and builds hook environments; released before the hook runs | `crates/prek/src/store.rs:290` (`lock_async`), `cli/run/run.rs:137` and `:368` |
+| 0.6.x | a **shared** lock for the whole life of the process; the exclusive step moved to `.write.lock`, which is released before a hook runs | `main.rs:237` (`Store::open`), `store.rs:101` (`acquire_shared`), `store.rs:170` (`write_lock`), `cli/run/run.rs:170` and `:483`; the doc comment on `write_lock` says the guard is dropped before a hook runs "so a nested `prek run` can acquire it" |
+
+Two prek processes of the same version therefore only wait for each other while one clones or installs. A 0.5.x prek needs the exclusive lock and a 0.6.x prek holds a shared one for as long as it runs, so they exclude each other: a 0.6.x prek runs your gate (minutes) and a 0.5.x prek starts anywhere on the machine, in another repository or inside the gate, and the 0.5.x prek waits until the 0.6.x one exits. If the 0.5.x prek is the one the gate's own command started, the two wait for each other and nothing ever finishes: the push hangs until `--timeout` kills the process group.
+
+Measured with prek 0.5.2 and 0.6.1, each case with its own `PREK_HOME` (repository A pushes with a gate that sleeps 60 s; repository B acts 15 s later):
+
+| | A 0.5.2, B 0.5.2 | A 0.6.1, B 0.6.1 | A 0.5.2, B 0.6.1 | A 0.6.1, B 0.5.2 |
+|---|---|---|---|---|
+| B commits, hooks and environments installed | 0 s | 0 s | 0 s | 45 s |
+| B commits, needs a new hook environment | 2 s | 1 s | 2 s | 46 s |
+| B pushes with its own gate | 1 s | 0 s | 0 s | 45 s |
+
+| the gate's command runs `prek run --all-files` | environments installed | not installed |
+|---|---|---|
+| outer 0.5.2, inner 0.5.2 | 6 s | 7 s |
+| outer 0.6.1, inner 0.6.1 | 6 s | 7 s |
+| outer 0.5.2, inner 0.6.1 | 5 s | 7 s |
+| outer 0.6.1, inner 0.5.2 | deadlock, killed after 170 s | deadlock, killed after 170 s |
+
+What it looks like: a push that prints the `pre-push-gate: running ...` line and then nothing until the timeout, with no process under the command making progress. Look for `Waiting to acquire lock resource="store"` in prek's log (`prek.log` in the store directory), and for two prek processes with the same `.lock` open (`lsof <store>/.lock`).
+
+The fix is to pin one prek version for the machine and every repository on it: the version that runs the hooks (a global hook dispatcher, `prek install`) and the version that a `make check` or a `--prepare` command starts. The gate cannot check this for you: it does not know which prek your command will start (a repository may resolve its own pinned binary), and prek does not tell hooks its version or path, so a guard in the gate would have to guess. If you cannot align the versions, give the command its own store, for example `env PREK_HOME=$HOME/.cache/prek-gate make gate`: that removes the deadlock, at the price of a second set of hook environments (a cold first run), but a 0.5.x prek outside the gate still waits for a running 0.6.x one.
+
 ### Helpers for your suites
 
 The gate's two helpers are in `pre-push-gate/lib/`: `clean-git-env.sh` (source it to unset the repository variables) and `run-timeout.sh` (`run_timeout SECONDS COMMAND...`, a `timeout(1)` replacement that kills the process group, status 124 on timeout). During a run `$PRE_PUSH_GATE_LIB` is the directory that holds them, and `$PRE_PUSH_GATE_COMMIT` is the commit under test. A suite that is also run by hand should not depend on those variables, so copy the two files into your repository (they are small and self-contained) rather than sourcing them from the hook cache, whose path changes with every `rev`.
