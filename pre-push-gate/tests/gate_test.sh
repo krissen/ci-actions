@@ -24,7 +24,6 @@ mkdir -p .git/hooks
 cat >.git/hooks/pre-push <<HOOK
 #!/bin/sh
 # GATE_OPTS is word-split on purpose; GATE_STUB is one argument.
-# shellcheck disable=SC2086
 exec "$BASH" "$GATE" \$GATE_OPTS -- bash -c "\$GATE_STUB"
 HOOK
 chmod +x .git/hooks/pre-push
@@ -242,7 +241,6 @@ echo argv >>f
 git commit -q -am argv
 args="$WORK/args"
 rm -f "$args" "$WORK/pwned"
-# shellcheck disable=SC2016 # the single quotes keep $@ and $() literal on purpose
 PRE_COMMIT_TO_REF=$(git rev-parse HEAD) "$BASH" "$GATE" -- bash -c 'printf "<%s>" "$@" > "$0"' "$args" 'a b' ';touch pwned' '$(touch pwned)' "it's" </dev/null >"$WORK/out" 2>&1
 check "argv: the command passes" 0 "$?"
 check "argv: the arguments arrive as given" "<a b><;touch pwned><\$(touch pwned)><it's>" "$(cat "$args")"

@@ -40,7 +40,7 @@ ver_ge() {
 bad=""
 while IFS= read -r line || [ -n "$line" ]; do
   line=${line%%#*}
-  # shellcheck disable=SC2086 # word splitting into tool and minimum is the point
+  # word splitting into tool and minimum is the point (globbing is off, set -f)
   set -- $line
   [ "$#" -gt 0 ] || continue
   t=$1

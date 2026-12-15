@@ -43,7 +43,6 @@ snap() {
     git -C "$S" log --oneline
   } 2>&1
 }
-# shellcheck disable=SC2016 # the single quotes keep $d and $? for the inner shell
 leaky='d=$(mktemp -d); cd "$d" && git init -q && git config user.name junk && git remote add github https://example.invalid/x && git commit -q --allow-empty -m junk; rc=$?; cd /; rm -rf "$d"; exit $rc'
 before=$(snap)
 (

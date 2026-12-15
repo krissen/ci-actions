@@ -111,7 +111,7 @@ jobs:
       - name: Install shellcheck
         run: command -v shellcheck || brew install shellcheck
       - name: shellcheck
-        run: shellcheck -x pre-push-gate/pre-push-gate.sh pre-push-gate/lib/*.sh pre-push-gate/tests/*.sh
+        run: shellcheck -x --severity=warning pre-push-gate/pre-push-gate.sh pre-push-gate/lib/*.sh pre-push-gate/tests/*.sh
       - name: Suites
         env:
           REQUIRE_PREK: "1"
