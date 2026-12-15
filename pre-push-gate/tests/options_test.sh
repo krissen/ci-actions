@@ -93,13 +93,34 @@ printf 'bash\n' >.gate-tools
 git add .gate-tools
 git commit -q -m "list back"
 
+# --- several pushed refs, each with its own tool list ------------------------
+# Ref lines on stdin, as git sends them to a hook.
+gate_refs() { # gate_refs SHA...
+  for s in "$@"; do printf 'refs/heads/x %s refs/heads/x 0000000000000000000000000000000000000000\n' "$s"; done |
+    "$BASH" "$GATE" --tools .gate-tools -- sh -c "echo run >> '$runs'" >"$WORK/out" 2>&1
+  echo $?
+}
+newtree multi-good
+good=$(git rev-parse HEAD)
+printf 'bash\nno-such-tool-xyz\n' >.gate-tools
+git commit -q -am "multi-bad"
+bad=$(git rev-parse HEAD)
+printf 'bash\n' >.gate-tools
+git commit -q -am "multi-good-again"
+b=$(count)
+check "multi: a bad list on the second ref blocks" 1 "$(gate_refs "$good" "$bad")"
+check "multi: ... the tool is named" 1 "$(grep -c 'no-such-tool-xyz' "$WORK/out")"
+check "multi: a bad list on the first ref blocks" 1 "$(gate_refs "$bad" "$good")"
+check "multi: nothing ran for the bad ref" 1 "$(( $(count) - b ))"
+check "multi: good lists on both refs pass" 0 "$(gate_refs "$good" "$(git rev-parse HEAD)")"
+
 # --- --prepare ---------------------------------------------------------------
 newtree three
 check "prepare: it runs in the worktree before the command" 0 "$(gate --prepare 'echo ready > prepared' -- sh -c '[ "$(cat prepared)" = ready ]')"
 check "prepare: the file it made is gone with the worktree" "" "$(ls prepared 2>/dev/null)"
 newtree four
 check "prepare: a failing prepare blocks" 1 "$(gate --prepare 'exit 3' -- sh -c "echo run >> '$runs'")"
-check "prepare: the command did not run" 3 "$(count)"
+check "prepare: the command did not run" 4 "$(count)"
 check "prepare: the failure is named" 1 "$(grep -c -- '--prepare failed' "$WORK/out")"
 check "prepare: a prepare that leaves a tracked-looking file blocks" 1 "$(gate --prepare 'echo x > notignored' -- true)"
 check "prepare: ... as an unclean tree" 1 "$(grep -c 'not clean' "$WORK/out")"

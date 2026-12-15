@@ -170,7 +170,6 @@ unlink_links() {
   return 0
 }
 
-# shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   if [ -n "$child" ]; then
     # TERM the command's own supervisor (run_timeout: it kills the whole
@@ -198,7 +197,6 @@ record() {
   tail -n 50 "$state.new" >"$state" && rm -f "$state.new"
 }
 
-tools_checked=0
 for commit in "${commits[@]}"; do
   tree=$(git rev-parse "$commit^{tree}") || die "cannot read the tree of $commit"
   if [ -f "$state" ] && grep -qxF "$tree $cmd_key" "$state"; then
@@ -217,8 +215,8 @@ for commit in "${commits[@]}"; do
 
   # Tools first, listed in the PUSHED commit (not the checkout): a missing tool
   # would otherwise fail a suite minutes in.
-  if [ "$tools_checked" -eq 0 ] && [ -n "$tools_file" ]; then
-    tools_checked=1
+  # Per commit: each pushed ref has its own list.
+  if [ -n "$tools_file" ]; then
     [ -r "$wt/$tools_file" ] || die "the tool list '$tools_file' is not in the pushed commit ${commit:0:12}"
     if ! tools_out=$("$here/lib/check-tools.sh" "$wt/$tools_file" "$setup_hint" 2>&1); then
       printf '%s\n' "$tools_out" | sed 's/^/pre-push-gate: /' >&2
