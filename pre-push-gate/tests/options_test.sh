@@ -156,6 +156,13 @@ check "link: a nested link is seen and not counted as a change" 0 "$(gate --link
 check "link: a path the commit tracks is not linked" 0 "$(gate --link f -- sh -c '[ ! -L f ]')"
 check "link: ... with a note" 1 "$(grep -c 'is tracked in the pushed commit' "$WORK/out")"
 check "link: the tracked file is untouched" "$(git show HEAD:f)" "$(cat f)"
+# A tracked symlink named by --link is not the gate's own: changing it is a change.
+ln -s f tracked-link
+git add tracked-link
+git commit -q -m "tracked symlink"
+check "link: a tracked symlink is left alone" 0 "$(gate --link tracked-link -- sh -c '[ "$(readlink tracked-link)" = f ]')"
+check "link: a command that rewrites a tracked symlink is not a pass" 1 "$(gate --link tracked-link -- sh -c 'ln -sfn missing tracked-link')"
+check "link: ... as an unclean tree" 1 "$(grep -c 'not clean' "$WORK/out")"
 check "link: several links" 0 "$(gate --link .venv --link linked/deep/venv -- sh -c '[ -L .venv ] && [ -L linked/deep/venv ]')"
 
 # A pattern without a trailing slash matches the symlink itself; both are fine.

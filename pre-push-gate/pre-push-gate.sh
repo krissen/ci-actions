@@ -158,13 +158,14 @@ done
 tmp_root=""
 wt=""
 child=""
+made=() # the links this run created (never a path the commit tracks)
 
 # unlink_links: remove the symlinks made by --link. What they point at is the
 # caller's, so they go before the worktree does (a symlink, never its target).
 unlink_links() {
   local l
   [ -n "$wt" ] || return 0
-  for l in ${links[@]+"${links[@]}"}; do
+  for l in ${made[@]+"${made[@]}"}; do
     [ -L "${wt:?}/${l:?}" ] && rm -f "${wt:?}/${l:?}"
   done
   return 0
@@ -226,12 +227,14 @@ for commit in "${commits[@]}"; do
 
   # Ignored directories the command needs (.venv, node_modules) are linked in
   # from the calling checkout. Not for a path the commit itself tracks.
+  made=()
   for l in ${links[@]+"${links[@]}"}; do
     if [ -e "$wt/$l" ] || [ -L "$wt/$l" ]; then
       echo "pre-push-gate: --link $l is tracked in the pushed commit, not linking it" >&2
     elif [ -e "$top/$l" ]; then
       mkdir -p "$(dirname "$wt/$l")" || die "cannot link $l"
       ln -s "$top/$l" "$wt/$l" || die "cannot link $l"
+      made+=("$l")
     else
       echo "pre-push-gate: --link $l: '$top/$l' does not exist, skipping" >&2
     fi
@@ -269,7 +272,7 @@ for commit in "${commits[@]}"; do
   # An autofix or a generated file means the pushed tree was not clean. The
   # links are our own doing and are not counted.
   excludes=()
-  for l in ${links[@]+"${links[@]}"}; do [ -L "$wt/$l" ] && excludes+=(":(exclude)$l"); done
+  for l in ${made[@]+"${made[@]}"}; do excludes+=(":(exclude)$l"); done
   changed=$(
     . "$here/lib/clean-git-env.sh"
     cd "$wt" && git status --porcelain -- . ${excludes[@]+"${excludes[@]}"}
