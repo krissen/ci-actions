@@ -3,7 +3,7 @@
 #
 # A portable stand-in for timeout(1), which stock macOS lacks (GNU coreutils
 # ships it, as `gtimeout` under Homebrew's default names). Python 3 is already
-# a dependency of the suites (mutate.sh). The command runs in its own session;
+# a dependency of the gate. The command runs in its own session;
 # after SECONDS the whole group is killed (TERM, 2 s grace, KILL) and the
 # status is 124, as with timeout(1). INT, TERM and HUP to the caller take the
 # same path (143), so nothing is left running. Otherwise the status is the
