@@ -153,6 +153,14 @@ check "head: a command that commits an empty change blocks too" 1 "$(gate -- sh 
 check "head: the pushed branch did not move" "main" "$(git rev-parse --abbrev-ref HEAD)"
 check "head: a command that checks out the same commit passes" 0 "$(gate -- sh -c 'git checkout -q --detach HEAD')"
 
+# --- a directory that a tool ignores with its own .gitignore -------------------
+# By design: pytest's .pytest_cache and venv directories carry a .gitignore with
+# `*`, and git status treats them as ignored. A gate that flagged them would
+# block every ordinary test run.
+newtree "tool-ignored"
+check "ignore: a tool's self-ignoring directory is not a change" 0 "$(gate -- sh -c 'mkdir .cache && printf "*\n" > .cache/.gitignore && echo x > .cache/data')"
+check "ignore: a plain generated file next to it still blocks" 1 "$(gate -- sh -c 'mkdir .cache && printf "*\n" > .cache/.gitignore && echo x > generated.txt')"
+
 # --- --prepare ---------------------------------------------------------------
 newtree three
 check "prepare: it runs in the worktree before the command" 0 "$(gate --prepare 'echo ready > prepared' -- sh -c '[ "$(cat prepared)" = ready ]')"
