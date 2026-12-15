@@ -318,12 +318,16 @@ for commit in "${commits[@]}"; do
   changed=$(
     . "$here/lib/clean-git-env.sh"
     cd "$wt" || exit 1
+    # status compares with the CURRENT HEAD, which the command may have moved
+    # (an auto-commit of its own fixes): the tested content must be the pushed one.
+    now=$(git "${GATE_GIT[@]}" rev-parse HEAD)
+    [ "$now" = "$commit" ] || echo "HEAD moved from ${commit:0:12} to ${now:0:12}"
     git "${GATE_GIT[@]}" status --porcelain --untracked-files=no -- . ${excludes[@]+"${excludes[@]}"}
     git "${GATE_GIT[@]}" ls-files --others --exclude-per-directory=.gitignore -- . ${excludes[@]+"${excludes[@]}"} | sed 's/^/?? /'
   )
   if [ -n "$changed" ]; then
     {
-      echo "pre-push-gate: '${cmd[*]}' passed but changed the checkout of ${commit:0:12} (an autofix or a generated file):"
+      echo "pre-push-gate: '${cmd[*]}' passed but changed the checkout of ${commit:0:12} (an autofix, a generated file or a commit of its own):"
       printf '%s\n' "$changed" | head -n 10 | sed 's/^/pre-push-gate:   /'
     } >&2
     die "the pushed tree was not clean; apply the fix, commit and push again."
