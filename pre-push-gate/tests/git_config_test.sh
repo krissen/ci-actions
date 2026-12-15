@@ -173,6 +173,29 @@ for kv in $settings; do
 done
 check "matrix: no temp directory left" 0 "$(leftovers)"
 
+# --- submodules: ignore settings must not hide a change inside one ---------------
+git init -q -b main "$WORK/subsrc"
+(cd "$WORK/subsrc" && echo s >s.txt && git add s.txt && git commit -q -m s)
+git -c protocol.file.allow=always submodule add -q "$WORK/subsrc" sub >/dev/null 2>&1
+git commit -q -m "add submodule"
+prep='git -c protocol.file.allow=always submodule update --init -q'
+touch_sub='echo changed > sub/s.txt'
+check "submodule control: without any setting a change inside it blocks" 1 "$(gate --prepare "$prep" -- sh -c "$touch_sub")"
+git -c protocol.file.allow=always submodule update --init -q
+echo changed >sub/s.txt
+check "control: plain git status shows a changed submodule" " M sub" "$(git status --porcelain --untracked-files=no | grep sub)"
+git config submodule.sub.ignore all
+check "control: ... and hides it with submodule.sub.ignore=all" "" "$(git status --porcelain --untracked-files=no | grep sub)"
+git -C sub checkout -q s.txt
+check "submodule.sub.ignore=all (clone): a change inside it still blocks" 1 "$(gate --prepare "$prep" -- sh -c "$touch_sub")"
+check "submodule.sub.ignore=all (clone): a clean run passes" 0 "$(gate --prepare "$prep" -- true)"
+check "submodule: a new file inside it blocks too" 1 "$(gate --prepare "$prep" -- sh -c 'echo n > sub/new.txt')"
+git config --unset submodule.sub.ignore
+git config --global diff.ignoreSubmodules all
+newtree
+check "diff.ignoreSubmodules=all (global): a change inside a submodule still blocks" 1 "$(gate --prepare "$prep" -- sh -c "$touch_sub")"
+git config --global --unset diff.ignoreSubmodules
+
 # --- the pushed repository itself ---------------------------------------------
 snap() { { git for-each-ref; git symbolic-ref -q HEAD; cat .git/config; ls .git/worktrees 2>&1; git status --porcelain; } 2>&1; }
 before=$(snap)
