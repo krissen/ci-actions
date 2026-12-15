@@ -173,6 +173,8 @@ done
 #                       core.fsmonitor, core.untrackedCache, core.splitIndex,
 #                       core.excludesFile (untracked files are listed with the
 #                       committed .gitignore files only, see below)
+#                       submodule.<name>.ignore and diff.ignoreSubmodules (status is
+#                       run with --ignore-submodules=none)
 #   side effects:       core.hooksPath
 # What is left to the configuration is what describes the filesystem:
 # core.filemode, core.symlinks, core.ignorecase, and the clone's own
@@ -327,7 +329,7 @@ for commit in "${commits[@]}"; do
     # (an auto-commit of its own fixes): the tested content must be the pushed one.
     now=$(git "${GATE_GIT[@]}" rev-parse HEAD)
     [ "$now" = "$commit" ] || echo "HEAD moved from ${commit:0:12} to ${now:0:12}"
-    git "${GATE_GIT[@]}" status --porcelain --untracked-files=no -- . ${excludes[@]+"${excludes[@]}"}
+    git "${GATE_GIT[@]}" status --porcelain --untracked-files=no --ignore-submodules=none -- . ${excludes[@]+"${excludes[@]}"}
     git "${GATE_GIT[@]}" ls-files --others --exclude-per-directory=.gitignore -- . ${excludes[@]+"${excludes[@]}"} | sed 's/^/?? /'
   )
   if [ -n "$changed" ]; then
